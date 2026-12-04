@@ -69,6 +69,8 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 placeholder="Exemplo: 2 FEIJÃO 180 PG&#10;1 MILHO 90 PG"></textarea>
               <p id="status-caderno" aria-live="polite">Aguardando foto.</p>
               <button type="button" id="ler-caderno">Reconhecer escrita gratuitamente</button>
+              <button type="button" id="caderno-ia-pagina">Ler página inteira com IA (experimental)</button>
+              <p id="caderno-pagina-status" aria-live="polite">A leitura da página inteira é experimental. Confira todos os valores antes de confirmar.</p>
               <details style="margin:12px 0">
                 <summary><strong>Testar IA para letra manuscrita (experimental)</strong></summary>
                 <p>Escolha a foto e marque com o dedo uma linha escrita por vez.
@@ -157,6 +159,87 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
               if(inicio===null)return;
               selecao=[inicio,yDoToque(e)];inicio=null;desenhar();
             });
+            const paginaBotao=document.getElementById("caderno-ia-pagina");
+            const paginaStatus=document.getElementById("caderno-pagina-status");
+            async function obterModelo(){
+              if(!modelo){
+                const lib=await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2");
+                modelo=await lib.pipeline("image-to-text","Xenova/trocr-small-handwritten",{
+                  progress_callback:p=>{
+                    if(p.status==="progress"&&p.progress!==undefined)
+                      paginaStatus.textContent="Baixando IA: "+Math.round(p.progress)+"%";
+                  }
+                });
+              }
+              return modelo;
+            }
+            function separarLinhas(){
+              // Detectar faixas com tinta escura, sem enviar a foto a servidores.
+              const w=canvas.width,h=canvas.height;
+              const data=ctx.getImageData(0,0,w,h).data;
+              const contagem=[];
+              const passo=Math.max(1,Math.floor(w/500));
+              for(let y=0;y<h;y++){
+                let escuros=0, amostras=0;
+                for(let x=0;x<w;x+=passo){
+                  const i=(y*w+x)*4;
+                  const brilho=(data[i]*299+data[i+1]*587+data[i+2]*114)/1000;
+                  if(brilho<125)escuros++;
+                  amostras++;
+                }
+                contagem.push(escuros/amostras);
+              }
+              // Ruído e pautas isoladas não devem produzir linhas artificiais.
+              const suavizada=contagem.map((_,y)=>{
+                let total=0,n=0;
+                for(let k=Math.max(0,y-2);k<=Math.min(h-1,y+2);k++){total+=contagem[k];n++;}
+                return total/n;
+              });
+              const ativa=suavizada.map(v=>v>0.012);
+              const faixas=[];let comeco=-1;
+              for(let y=0;y<=h;y++){
+                if(y<h&&ativa[y]&&comeco<0)comeco=y;
+                if((y===h||!ativa[y])&&comeco>=0){
+                  if(y-comeco>=4)faixas.push([comeco,y]);
+                  comeco=-1;
+                }
+              }
+              const juntas=[];
+              const distancia=Math.max(5,Math.round(h*.008));
+              for(const f of faixas){
+                const anterior=juntas[juntas.length-1];
+                if(anterior&&f[0]-anterior[1]<=distancia)anterior[1]=f[1];
+                else juntas.push([...f]);
+              }
+              return juntas.filter(f=>f[1]-f[0]>=Math.max(8,h*.006))
+                .slice(0,40).map(f=>[Math.max(0,f[0]-6),Math.min(h,f[1]+6)]);
+            }
+            paginaBotao.addEventListener("click",async()=>{
+              if(!img){paginaStatus.textContent="Tire uma foto primeiro.";return;}
+              paginaBotao.disabled=true;
+              try{
+                paginaStatus.textContent="Preparando leitura da página...";
+                const faixas=separarLinhas();
+                if(!faixas.length)throw new Error("Nenhuma linha detectada");
+                const reconhecedor=await obterModelo();
+                const reconhecidas=[];
+                for(let i=0;i<faixas.length;i++){
+                  const [y,fim]=faixas[i];
+                  paginaStatus.textContent="Lendo linha "+(i+1)+" de "+faixas.length+"...";
+                  const corte=document.createElement("canvas");
+                  corte.width=canvas.width;corte.height=fim-y;
+                  corte.getContext("2d").drawImage(canvas,0,y,canvas.width,fim-y,0,0,canvas.width,fim-y);
+                  const resposta=await reconhecedor(corte.toDataURL("image/png"));
+                  const linha=(resposta?.[0]?.generated_text||"").trim();
+                  if(linha)reconhecidas.push(linha);
+                }
+                if(!reconhecidas.length)throw new Error("Nenhuma escrita reconhecida");
+                textarea.value=reconhecidas.join("\\n");
+                paginaStatus.textContent=reconhecidas.length+" linhas reconhecidas. Confira produtos, quantidades, valores e PG antes de guardar a foto.";
+              }catch(e){
+                paginaStatus.textContent="Não foi possível ler a página inteira. Use a leitura por linha ou digite o texto.";
+              }finally{paginaBotao.disabled=false;}
+            });
             botao.addEventListener("click",async()=>{
               if(!img||!selecao||Math.abs(selecao[1]-selecao[0])<8){
                 status.textContent="Marque uma linha inteira na foto primeiro.";return;
@@ -165,13 +248,7 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
               try{
                 status.textContent="Carregando IA de escrita manuscrita. Pode demorar bastante no celular...";
                 if(!modelo){
-                  const lib=await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2");
-                  modelo=await lib.pipeline("image-to-text","Xenova/trocr-small-handwritten",{
-                    progress_callback:p=>{
-                      if(p.status==="progress"&&p.progress!==undefined)
-                        status.textContent="Baixando modelo de IA: "+Math.round(p.progress)+"%";
-                    }
-                  });
+                  await obterModelo();
                 }
                 const y=Math.floor(Math.min(...selecao));
                 const altura=Math.ceil(Math.abs(selecao[1]-selecao[0]));

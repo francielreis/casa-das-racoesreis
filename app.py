@@ -578,6 +578,7 @@ h1{color:#176b3a}
 <a href="/produtos">Produtos</a>
 <a href="/entrada">Entrada</a>
 <a href="/venda">Venda</a>
+<a href="/caderno">📷 Ler caderno</a>
 <a href="/vendas">Vendas / Excluir</a>
 <a href="/clientes">Clientes</a>
 <a href="/fiado">Fiado</a>
@@ -4945,6 +4946,14 @@ CATALOGO_HTML = CATALOGO_HTML.replace(
     1
 )
 
+
+from leitura_caderno import instalar as instalar_leitura_caderno
+
+instalar_leitura_caderno(
+    app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisicao,
+    Caixa, pagina, logado, csrf_token, agora_utc, dinheiro_decimal,
+    valor_monetario_valido, dinheiro
+)
 
 with app.app_context():
     db.create_all()

@@ -34,12 +34,20 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             bruta = bruta.strip()
             if not bruta:
                 continue
-            encontrado = re.match(r"^(.+?)\s+(?:R\$\s*)?(\d+[.,]\d{2}|\d{1,5})\s*$", bruta, re.I)
-            if encontrado:
-                linhas.append({"produto": encontrado.group(1).strip(" -:"),
-                               "preco": encontrado.group(2)})
+            pago = bool(re.search(r"\b(?:PG|PAGO)\b", bruta, re.I))
+            limpa = re.sub(r"\b(?:PG|PAGO)\b", "", bruta, flags=re.I).strip()
+            quantidade = "1"
+            inicio = re.match(r"^(\d+(?:[.,]\d{1,3})?)\s*(?:KG|KGS|UN|UND|SACOS?)?\s+(.+)$", limpa, re.I)
+            if inicio:
+                quantidade, limpa = inicio.group(1), inicio.group(2)
+            fim = re.match(r"^(.+?)\s+(?:R\$\s*)?(\d+(?:[.,]\d{2})?)\s*$", limpa, re.I)
+            if fim:
+                nome, preco = fim.group(1).strip(" -:"), fim.group(2)
             else:
-                linhas.append({"produto": bruta[:150], "preco": ""})
+                nome, preco = limpa[:150], ""
+            if nome:
+                linhas.append({"produto": nome[:150], "preco": preco,
+                               "quantidade": quantidade, "pago": pago})
         return linhas[:60]
 
     @app.route("/caderno", methods=["GET", "POST"])
@@ -58,7 +66,7 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 accept="image/jpeg,image/png,image/webp" capture="environment" required>
               <label>Texto reconhecido (pode corrigir antes de continuar)</label>
               <textarea id="texto-caderno" name="texto_ocr" rows="9"
-                placeholder="Exemplo: Milho 90,00&#10;Farelo 50,00"></textarea>
+                placeholder="Exemplo: 2 FEIJÃO 180 PG&#10;1 MILHO 90 PG"></textarea>
               <p id="status-caderno" aria-live="polite">Aguardando foto.</p>
               <button type="button" id="ler-caderno">Reconhecer escrita gratuitamente</button>
               <button type="submit">Guardar foto e conferir vendas</button>
@@ -124,12 +132,12 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             nome = str(linha.get("produto") or "")[:150] if isinstance(linha, dict) else ""
             preco = str(linha.get("preco") or "")[:30] if isinstance(linha, dict) else ""
             candidatos = [p for p in opcoes if p["chave"] == normalizar(nome)]
-            itens.append({"nome": nome, "preco": preco,
+            itens.append({"nome": nome, "preco": preco, "quantidade": linha.get("quantidade", "1"), "pago": linha.get("pago", False),
                           "produto_id": candidatos[0]["id"] if len(candidatos) == 1 else ""})
         return pagina("""
         <h1>Conferir leitura do caderno</h1>
         <p><strong>Atenção:</strong> confirme o produto e o preço de cada linha.
-        Nenhuma venda foi lançada ainda. Linhas repetidas representam unidades diferentes.</p>
+        Nenhuma venda foi lançada ainda. O valor anotado é o TOTAL da linha, não o preço por unidade.</p>
         <p><a href="/caderno/foto/{{ foto_id }}" target="_blank">Ver foto original</a></p>
         <img src="/caderno/foto/{{ foto_id }}" alt="Foto do caderno" style="max-width:100%;max-height:400px;object-fit:contain">
         <p>Se a escrita não foi reconhecida, selecione o produto e digite o preço abaixo.</p>
@@ -147,9 +155,17 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             <option value="{{ p.id }}" {% if p.id == item.produto_id %}selected{% endif %}>{{ p.nome }}</option>
             {% endfor %}
           </select>
-          <label>Preço anotado em R$</label>
+          <label>Quantidade vendida</label>
+          <input name="quantidade" inputmode="decimal" value="{{ item.quantidade }}" required>
+          <label>Pagamento</label>
+          <select name="pagamento" required>
+            <option value="">Selecione...</option>
+            <option value="pago" {% if item.pago %}selected{% endif %}>Pago (PG)</option>
+            <option value="fiado">Fiado (registre pelo menu Fiado)</option>
+          </select>
+          <label>Valor TOTAL anotado em R$</label>
           <input name="preco" value="{{ item.preco }}" required>
-          <small>Quantidade: 1 unidade</small>
+          <small>Exemplo: 2 sacos por R$ 180,00 = R$ 90,00 por saco.</small>
           <button type="button" onclick="this.closest('fieldset').remove()">Remover linha</button>
           </fieldset>
         {% endfor %}
@@ -161,6 +177,8 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
           copia.querySelector("legend").textContent="Nova linha";
           copia.querySelector("select").value="";
           copia.querySelector('input[name="preco"]').value="";
+          copia.querySelector('input[name="quantidade"]').value="1";
+          copia.querySelector('select[name="pagamento"]').value="";
           lista.appendChild(copia);
         };</script>
         <button type="submit" onclick="return confirm('Confirmar estas vendas à vista e baixar o estoque?')">
@@ -186,7 +204,10 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
         foto_id = request.form.get("foto_id", type=int)
         ids = request.form.getlist("produto")
         precos = request.form.getlist("preco")
-        if not foto_id or not ids or len(ids) != len(precos) or len(ids) > 60:
+        quantidades_texto = request.form.getlist("quantidade")
+        pagamentos = request.form.getlist("pagamento")
+        if (not foto_id or not ids or len(ids) > 60 or
+                not (len(ids) == len(precos) == len(quantidades_texto) == len(pagamentos))):
             flash("Lista inválida.", "erro")
             return redirect("/caderno")
         try:
@@ -195,7 +216,12 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 raise ValueError("Foto não encontrada ou já registrada.")
             quantidades = {}
             linhas = []
-            for id_texto, valor in zip(ids, precos):
+            for id_texto, valor, quantidade_texto, pagamento in zip(ids, precos, quantidades_texto, pagamentos):
+                if pagamento != "pago":
+                    raise ValueError("Confirme pagamento. Registre fiado com cliente pelo menu Fiado.")
+                qtd = Decimal(quantidade_texto.strip().replace(",", "."))
+                if not qtd.is_finite() or qtd <= 0 or qtd > 999999 or qtd != qtd.quantize(Decimal("0.001")):
+                    raise ValueError("Quantidade inválida.")
                 pid = int(id_texto)
                 texto = valor.strip().replace("R$", "").replace(" ", "")
                 if "," in texto:
@@ -203,31 +229,32 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 preco = Decimal(texto)
                 if not valor_monetario_valido(preco):
                     raise ValueError("Preço inválido. Confira todas as linhas.")
-                quantidades[pid] = quantidades.get(pid, 0) + 1
-                linhas.append((pid, preco))
+                quantidades[pid] = quantidades.get(pid, Decimal("0")) + qtd
+                linhas.append((pid, qtd, preco))
             produtos = {}
             for pid, quantidade in sorted(quantidades.items()):
                 produto = Produto.query.filter_by(id=pid).with_for_update().first()
                 if not produto or Decimal(produto.estoque or 0) < quantidade:
                     raise ValueError("Produto não encontrado ou estoque insuficiente.")
                 produtos[pid] = produto
-            total = sum((preco for _, preco in linhas), Decimal("0"))
+            total = sum((preco for _, _, preco in linhas), Decimal("0"))
             agora = agora_utc()
             grupo = VendaGrupo(tipo="avista", total=total, pago=total, data=agora)
             db.session.add(grupo)
             db.session.flush()
-            for pid, preco in linhas:
+            for pid, qtd, preco in linhas:
                 produto = produtos[pid]
                 custo = Decimal(produto.custo or 0)
                 if not valor_monetario_valido(custo, permite_zero=True):
                     raise ValueError("Custo inválido no cadastro.")
-                venda = Venda(produto_id=pid, quantidade=1, preco_unitario=preco,
-                              custo_unitario=custo, total=preco, lucro=preco-custo,
+                preco_unitario = (preco / qtd).quantize(Decimal("0.01"))
+                venda = Venda(produto_id=pid, quantidade=qtd, preco_unitario=preco_unitario,
+                              custo_unitario=custo, total=preco, lucro=preco-(custo*qtd),
                               tipo="avista", pago=preco, data=agora)
                 db.session.add(venda)
                 db.session.flush()
                 db.session.add(VendaGrupoItem(grupo_id=grupo.id, venda_id=venda.id))
-                produto.estoque = Decimal(produto.estoque) - 1
+                produto.estoque = Decimal(produto.estoque) - qtd
             db.session.add(Caixa(tipo="entrada",
                                  descricao="Compra #" + str(grupo.id) +
                                            " - Sem cliente - " + str(len(linhas)) + " item(ns)",

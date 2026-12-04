@@ -1,0 +1,34 @@
+name: Validar leitura do caderno
+on:
+  push:
+    branches: [feature/leitura-caderno-vendas]
+  pull_request:
+    paths:
+      - 'app.py'
+      - 'leitura_caderno.py'
+      - 'requirements.txt'
+      - '.github/workflows/testar-caderno.yml'
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Verificar sintaxe
+        run: python -m py_compile app.py leitura_caderno.py
+      - name: Testar inicializacao sem alterar producao
+        env:
+          DATABASE_URL: sqlite:////tmp/caderno_teste.sqlite
+          SECRET_KEY: chave-exclusiva-de-teste
+        run: |
+          python - <<'PY'
+          from app import app
+          cliente = app.test_client()
+          resposta = cliente.get("/caderno")
+          assert resposta.status_code in (302, 303), resposta.status_code
+          print("Rota protegida e aplicativo inicializado.")
+          PY

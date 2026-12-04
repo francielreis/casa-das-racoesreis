@@ -34,7 +34,7 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             bruta = bruta.strip()
             if not bruta:
                 continue
-            encontrado = re.match(r"^(.+?)\\s+(?:R\\$\\s*)?(\\d+[.,]\\d{2}|\\d{1,5})\\s*$", bruta, re.I)
+            encontrado = re.match(r"^(.+?)\s+(?:R\$\s*)?(\d+[.,]\d{2}|\d{1,5})\s*$", bruta, re.I)
             if encontrado:
                 linhas.append({"produto": encontrado.group(1).strip(" -:"),
                                "preco": encontrado.group(2)})
@@ -89,8 +89,8 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
         foto = request.files.get("foto")
         imagem = foto.read(5 * 1024 * 1024 + 1) if foto else b""
         mime = foto.mimetype if foto else ""
-        assinaturas = {"image/jpeg": (b"\\xff\\xd8\\xff",),
-                      "image/png": (b"\\x89PNG\\r\\n\\x1a\\n",),
+        assinaturas = {"image/jpeg": (bytes.fromhex("ffd8ff"),),
+                      "image/png": (bytes.fromhex("89504e470d0a1a0a"),),
                       "image/webp": (b"RIFF",)}
         if (not imagem or len(imagem) > 5 * 1024 * 1024 or
                 mime not in assinaturas or

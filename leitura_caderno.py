@@ -104,6 +104,7 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 } finally {botao.disabled=false;}
               });
             })();
+            </script>
             <script type="module">
             const foto=document.getElementById("foto-caderno");
             const canvas=document.getElementById("caderno-corte");
@@ -187,7 +188,6 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 status.textContent="A IA não conseguiu ler esta linha neste celular. Use a correção manual.";
               }finally{botao.disabled=false;}
             });
-            </script>
             </script>""")
         foto = request.files.get("foto")
         imagem = foto.read(5 * 1024 * 1024 + 1) if foto else b""

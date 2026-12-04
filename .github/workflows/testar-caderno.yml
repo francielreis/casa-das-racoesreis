@@ -7,6 +7,7 @@ on:
       - 'app.py'
       - 'leitura_caderno.py'
       - 'requirements.txt'
+      - 'testar_caderno.py'
       - '.github/workflows/testar-caderno.yml'
 jobs:
   verificar:
@@ -32,3 +33,9 @@ jobs:
           assert resposta.status_code in (302, 303), resposta.status_code
           print("Rota protegida e aplicativo inicializado.")
           PY
+
+      - name: Testar registro real em SQLite descartavel
+        env:
+          DATABASE_URL: sqlite:////tmp/caderno_integracao.sqlite
+          SECRET_KEY: chave-exclusiva-de-teste
+        run: python testar_caderno.py

@@ -69,6 +69,15 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 placeholder="Exemplo: 2 FEIJÃO 180 PG&#10;1 MILHO 90 PG"></textarea>
               <p id="status-caderno" aria-live="polite">Aguardando foto.</p>
               <button type="button" id="ler-caderno">Reconhecer escrita gratuitamente</button>
+              <details style="margin:12px 0">
+                <summary><strong>Testar IA para letra manuscrita (experimental)</strong></summary>
+                <p>Escolha a foto e marque com o dedo uma linha escrita por vez.
+                A IA gratuita é executada no celular e pode baixar centenas de MB.
+                Pode ser lenta, falhar ou confundir palavras em português. Use Wi-Fi e confira tudo.</p>
+                <canvas id="caderno-corte" style="width:100%;max-width:600px;touch-action:none;border:1px solid #999"></canvas>
+                <p id="caderno-ia-status" aria-live="polite">Selecione uma foto e marque uma linha.</p>
+                <button type="button" id="caderno-ia-ler">Reconhecer linha marcada com IA</button>
+              </details>
               <button type="submit">Guardar foto e conferir vendas</button>
             </form>
             <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -95,6 +104,90 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 } finally {botao.disabled=false;}
               });
             })();
+            <script type="module">
+            const foto=document.getElementById("foto-caderno");
+            const canvas=document.getElementById("caderno-corte");
+            const status=document.getElementById("caderno-ia-status");
+            const botao=document.getElementById("caderno-ia-ler");
+            const textarea=document.getElementById("texto-caderno");
+            const ctx=canvas.getContext("2d");
+            let img=null, inicio=null, selecao=null, modelo=null;
+            function desenhar(){
+              if(!img)return;
+              ctx.clearRect(0,0,canvas.width,canvas.height);
+              ctx.drawImage(img,0,0,canvas.width,canvas.height);
+              if(selecao){
+                const y=Math.min(selecao[0],selecao[1]), h=Math.abs(selecao[1]-selecao[0]);
+                ctx.fillStyle="rgba(20,120,255,.18)";
+                ctx.fillRect(0,y,canvas.width,h);
+                ctx.strokeStyle="#0065e8";ctx.lineWidth=3;
+                ctx.strokeRect(0,y,canvas.width,h);
+              }
+            }
+            foto.addEventListener("change",()=>{
+              img=null;selecao=null;canvas.width=1;canvas.height=1;
+              if(!foto.files[0])return;
+              const url=URL.createObjectURL(foto.files[0]);
+              const nova=new Image();
+              nova.onload=()=>{
+                URL.revokeObjectURL(url);img=nova;
+                const escala=Math.min(1,1000/nova.naturalWidth,1400/nova.naturalHeight);
+                canvas.width=Math.round(nova.naturalWidth*escala);
+                canvas.height=Math.round(nova.naturalHeight*escala);
+                desenhar();status.textContent="Arraste o dedo sobre uma linha escrita.";
+              };
+              nova.onerror=()=>{URL.revokeObjectURL(url);status.textContent="Não foi possível abrir a foto."};
+              nova.src=url;
+            });
+            function yDoToque(e){
+              const r=canvas.getBoundingClientRect();
+              return Math.max(0,Math.min(canvas.height,(e.clientY-r.top)*canvas.height/r.height));
+            }
+            canvas.addEventListener("pointerdown",e=>{
+              if(!img)return;
+              canvas.setPointerCapture(e.pointerId);inicio=yDoToque(e);
+              selecao=[inicio,inicio];desenhar();
+            });
+            canvas.addEventListener("pointermove",e=>{
+              if(inicio===null)return;
+              selecao=[inicio,yDoToque(e)];desenhar();
+            });
+            canvas.addEventListener("pointerup",e=>{
+              if(inicio===null)return;
+              selecao=[inicio,yDoToque(e)];inicio=null;desenhar();
+            });
+            botao.addEventListener("click",async()=>{
+              if(!img||!selecao||Math.abs(selecao[1]-selecao[0])<8){
+                status.textContent="Marque uma linha inteira na foto primeiro.";return;
+              }
+              botao.disabled=true;
+              try{
+                status.textContent="Carregando IA de escrita manuscrita. Pode demorar bastante no celular...";
+                if(!modelo){
+                  const lib=await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2");
+                  modelo=await lib.pipeline("image-to-text","Xenova/trocr-small-handwritten",{
+                    progress_callback:p=>{
+                      if(p.status==="progress"&&p.progress!==undefined)
+                        status.textContent="Baixando modelo de IA: "+Math.round(p.progress)+"%";
+                    }
+                  });
+                }
+                const y=Math.floor(Math.min(...selecao));
+                const altura=Math.ceil(Math.abs(selecao[1]-selecao[0]));
+                const corte=document.createElement("canvas");
+                corte.width=canvas.width;corte.height=altura;
+                corte.getContext("2d").drawImage(canvas,0,y,canvas.width,altura,0,0,canvas.width,altura);
+                status.textContent="Interpretando a linha. Aguarde...";
+                const resultado=await modelo(corte.toDataURL("image/png"));
+                const lido=(resultado?.[0]?.generated_text||"").trim();
+                if(!lido)throw new Error("Nenhum texto identificado");
+                textarea.value+=(textarea.value.trim()?"\\n":"")+lido;
+                status.textContent="Linha adicionada: "+lido+". Confira e corrija antes de registrar.";
+              }catch(e){
+                status.textContent="A IA não conseguiu ler esta linha neste celular. Use a correção manual.";
+              }finally{botao.disabled=false;}
+            });
+            </script>
             </script>""")
         foto = request.files.get("foto")
         imagem = foto.read(5 * 1024 * 1024 + 1) if foto else b""

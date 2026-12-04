@@ -1,7 +1,7 @@
 name: Validar leitura do caderno
 on:
   push:
-    branches: [feature/leitura-caderno-vendas]
+    branches: [feature/leitura-caderno-vendas, fix/caderno-ocr-conferencia]
   pull_request:
     paths:
       - 'app.py'

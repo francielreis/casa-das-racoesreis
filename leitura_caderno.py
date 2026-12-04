@@ -38,6 +38,8 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             if encontrado:
                 linhas.append({"produto": encontrado.group(1).strip(" -:"),
                                "preco": encontrado.group(2)})
+            else:
+                linhas.append({"produto": bruta[:150], "preco": ""})
         return linhas[:60]
 
     @app.route("/caderno", methods=["GET", "POST"])
@@ -74,10 +76,10 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
                 botao.disabled=true;
                 status.textContent="Lendo a foto no celular. Aguarde...";
                 try {
-                  const worker=await Tesseract.createWorker("por");
+                  const worker=await Tesseract.createWorker("por+eng");
                   try {
                     const resultado=await worker.recognize(arquivo.files[0]);
-                    texto.value=resultado.data.text;
+                    texto.value=resultado.data.text || "";
                     status.textContent="Confira e corrija o texto antes de continuar.";
                   } finally {await worker.terminate();}
                 } catch(e) {
@@ -105,8 +107,7 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             return redirect("/caderno")
         linhas = interpretar_texto(request.form.get("texto_ocr", "")[:12000])
         if not linhas:
-            flash("Nenhuma linha com produto e preço encontrada. Corrija o texto e tente novamente.", "erro")
-            return redirect("/caderno")
+            linhas = [{"produto": "", "preco": ""}]
         if not existente:
             existente = FotoCaderno(digest=digest, imagem=imagem, mime=mime)
             db.session.add(existente)
@@ -130,9 +131,12 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
         <p><strong>Atenção:</strong> confirme o produto e o preço de cada linha.
         Nenhuma venda foi lançada ainda. Linhas repetidas representam unidades diferentes.</p>
         <p><a href="/caderno/foto/{{ foto_id }}" target="_blank">Ver foto original</a></p>
+        <img src="/caderno/foto/{{ foto_id }}" alt="Foto do caderno" style="max-width:100%;max-height:400px;object-fit:contain">
+        <p>Se a escrita não foi reconhecida, selecione o produto e digite o preço abaixo.</p>
         <form method="post" action="/caderno/confirmar" class="formulario">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="foto_id" value="{{ foto_id }}">
+        <div id="linhas-caderno">
         {% for item in itens %}
           <fieldset style="margin:12px 0;border:1px solid #ccc">
           <legend>Linha {{ loop.index }}: {{ item.nome }}</legend>
@@ -146,8 +150,19 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
           <label>Preço anotado em R$</label>
           <input name="preco" value="{{ item.preco }}" required>
           <small>Quantidade: 1 unidade</small>
+          <button type="button" onclick="this.closest('fieldset').remove()">Remover linha</button>
           </fieldset>
         {% endfor %}
+        </div>
+        <button type="button" id="adicionar-linha-caderno">+ Adicionar produto</button>
+        <script>document.getElementById("adicionar-linha-caderno").onclick=function(){
+          const lista=document.getElementById("linhas-caderno");
+          const copia=lista.querySelector("fieldset").cloneNode(true);
+          copia.querySelector("legend").textContent="Nova linha";
+          copia.querySelector("select").value="";
+          copia.querySelector('input[name="preco"]').value="";
+          lista.appendChild(copia);
+        };</script>
         <button type="submit" onclick="return confirm('Confirmar estas vendas à vista e baixar o estoque?')">
           Confirmar vendas à vista
         </button>

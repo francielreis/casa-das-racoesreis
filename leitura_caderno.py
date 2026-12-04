@@ -38,6 +38,8 @@ def instalar(app, db, Produto, Venda, VendaGrupo, VendaGrupoItem, VendaRequisica
             if encontrado:
                 linhas.append({"produto": encontrado.group(1).strip(" -:"),
                                "preco": encontrado.group(2)})
+            else:
+                linhas.append({"produto": bruta[:150], "preco": ""})
         return linhas[:60]
 
     @app.route("/caderno", methods=["GET", "POST"])
